@@ -279,5 +279,25 @@ losetup -d "${GPT_LOOP}"
 ATTACHED_LOOPS=()
 pass "GPT ext4 resized cleanly (${GPT_FS_BEFORE} -> ${GPT_FS_AFTER} bytes) & e2fsck clean"
 
+echo "=== 5. Regression test for patch_config_flag in scripts/build.sh ==="
+CFG_TEST="${TMP_ROOT}/test.config"
+cat > "${CFG_TEST}" <<'EOF'
+# CONFIG_TARGET_ROOTFS_EXT4FS is not set
+CONFIG_TARGET_ROOTFS_SQUASHFS=y
+CONFIG_QCOW2_IMAGES=y
+EOF
+PATCH_FN="$(sed -n '/^patch_config_flag()/,/^}/p' "${REPO_ROOT}/scripts/build.sh")"
+[ -n "${PATCH_FN}" ] || fail "Could not extract patch_config_flag from build.sh"
+eval "${PATCH_FN}"
+patch_config_flag "${CFG_TEST}" "CONFIG_TARGET_ROOTFS_EXT4FS" "y"
+patch_config_flag "${CFG_TEST}" "CONFIG_TARGET_ROOTFS_SQUASHFS" "n"
+patch_config_flag "${CFG_TEST}" "CONFIG_QCOW2_IMAGES" "n"
+grep -qx 'CONFIG_TARGET_ROOTFS_EXT4FS=y' "${CFG_TEST}" || fail "EXT4FS not enabled in patched config"
+grep -qx '# CONFIG_TARGET_ROOTFS_SQUASHFS is not set' "${CFG_TEST}" || fail "SQUASHFS not disabled in patched config"
+grep -qx '# CONFIG_QCOW2_IMAGES is not set' "${CFG_TEST}" || fail "QCOW2 not disabled in patched config"
+! grep -qx 'CONFIG_TARGET_ROOTFS_SQUASHFS=y' "${CFG_TEST}" || fail "Stale SQUASHFS=y left in config"
+! grep -qx 'CONFIG_QCOW2_IMAGES=y' "${CFG_TEST}" || fail "Stale QCOW2=y left in config"
+pass "patch_config_flag regression test passed"
+
 echo ""
 echo "ALL TESTS PASSED"

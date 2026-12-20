@@ -138,18 +138,11 @@ patch_config_flag() {
 	local cfg="$1"
 	local key="$2"
 	local desired="$3"
+	sed -i -E "/^(# ${key} is not set|${key}=)/d" "${cfg}"
 	if [ "${desired}" = "y" ]; then
-		if grep -qE "^(# ${key} is not set|${key}=.*)" "${cfg}"; then
-			sed -i "s|^\(# ${key} is not set\|${key}=.*\)|${key}=y|" "${cfg}"
-		else
-			echo "${key}=y" >> "${cfg}"
-		fi
+		printf '%s=y\n' "${key}" >> "${cfg}"
 	else
-		if grep -qE "^(# ${key} is not set|${key}=.*)" "${cfg}"; then
-			sed -i "s|^\(# ${key} is not set\|${key}=.*\)|# ${key} is not set|" "${cfg}"
-		else
-			echo "# ${key} is not set" >> "${cfg}"
-		fi
+		printf '# %s is not set\n' "${key}" >> "${cfg}"
 	fi
 }
 
@@ -298,6 +291,8 @@ run_for_device() {
 	patch_config_flag "${cfg}" "CONFIG_QCOW2_IMAGES" "n"
 	patch_config_flag "${cfg}" "CONFIG_VHDX_IMAGES" "n"
 	patch_config_flag "${cfg}" "CONFIG_TARGET_ROOTFS_TARGZ" "n"
+	echo "Patched ImageBuilder .config image flags:"
+	grep -E '^(# )?(CONFIG_TARGET_ROOTFS_|CONFIG_.*_IMAGES)' "${cfg}" || true
 
 	echo "Building ${dev_id} (ImmortalWrt ${VERSION}, ROOTFS_PARTSIZE=${ROOTFS_SIZE}MB) ..."
 	make -C "${ib_dir}" image \

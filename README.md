@@ -19,7 +19,7 @@
 
 - **Docker**：`dockerd`、`docker`、`docker-compose`、`luci-app-dockerman`（中文），数据目录 `/opt/docker/`，在 EXT4 上直接使用原生 `overlay2` 存储驱动。
 - **HomeProxy**：`luci-app-homeproxy`（中文），使用 ImmortalWrt 官方源 `sing-box 1.12.x`。
-- **PassWall 2**：`luci-app-passwall2`（中文，来自签名 `openwrt-passwall-build` 的 `passwall2` 源）+ `xray-core`、`chinadns-ng`、`geoview`、`v2ray-geoip`、`v2ray-geosite`、`haproxy`、`shadowsocks-rust-sslocal`、`hysteria`、`simple-obfs-client`、`v2ray-plugin`、`tcping`（全部来自 ImmortalWrt 25.12 官方源）。
+- **PassWall 2**：`luci-app-passwall2`（中文，来自签名 `openwrt-passwall-build` 的 `passwall2` 源）+ `xray-core`、`chinadns-ng`、`geoview`、`v2ray-geoip`、`v2ray-geosite`、`haproxy`、`hysteria`、`simple-obfs-client`、`v2ray-plugin`、`tcping`（全部来自 ImmortalWrt 25.12 官方源；Shadowsocks / SS2022 由 `xray-core` 与 `sing-box` 原生支持，未单独包含 `aarch64_cortex-a76` 缺失的 `shadowsocks-rust-sslocal`）。
   - 本仓库**不会**引入 `passwall_packages` 源，避免其 `sing-box 1.14.x` 与官方 `HomeProxy` 冲突。
 - **OpenVPN**：`openvpn-openssl`、`luci-app-openvpn`（中文）。
 - **界面与时区**：简体中文 LuCI、Argon 主题、`Asia/Shanghai`（`CST-8`）时区。

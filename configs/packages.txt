@@ -18,6 +18,8 @@ luci-i18n-homeproxy-zh-cn
 sing-box
 
 # PassWall 2 (UI from signed openwrt-passwall-build passwall2 feed; backends from official ImmortalWrt 25.12 feeds)
+# Note: shadowsocks-rust-sslocal is omitted because it is unavailable on aarch64_cortex-a76;
+# Shadowsocks / SS2022 is supported natively by xray-core and sing-box.
 luci-app-passwall2
 luci-i18n-passwall2-zh-cn
 xray-core
@@ -26,7 +28,6 @@ geoview
 v2ray-geoip
 v2ray-geosite
 haproxy
-shadowsocks-rust-sslocal
 hysteria
 simple-obfs-client
 v2ray-plugin

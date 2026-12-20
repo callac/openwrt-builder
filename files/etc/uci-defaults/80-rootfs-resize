@@ -1,0 +1,150 @@
+#!/bin/sh
+
+MOUNTINFO_FILE="${MOUNTINFO_FILE:-/proc/self/mountinfo}"
+SYS_DEV_BLOCK="${SYS_DEV_BLOCK:-/sys/dev/block}"
+MARKER_DIR="${MARKER_DIR:-/etc}"
+TMP_DIR="${TMP_DIR:-/tmp}"
+DEV_PREFIX="${DEV_PREFIX:-/dev}"
+SKIP_REMOUNT_RO="${SKIP_REMOUNT_RO:-0}"
+DRY_RUN_REBOOT="${DRY_RUN_REBOOT:-0}"
+ALLOW_FILE_DISK="${ALLOW_FILE_DISK:-0}"
+
+log_msg() {
+	if command -v logger >/dev/null 2>&1; then
+		logger -t root-resize "$1"
+	fi
+	echo "[80-rootfs-resize] $1" >&2
+}
+
+if [ -e "${MARKER_DIR}/rootfs-resize" ]; then
+	exit 0
+fi
+
+# MUST exit non-zero before Boot 2 so uci-defaults does not delete this script.
+if [ ! -e "${MARKER_DIR}/rootpt-resize" ] || [ -e "${TMP_DIR}/root-resize.rebooting" ]; then
+	exit 1
+fi
+
+if [ ! -r "${MOUNTINFO_FILE}" ]; then
+	exit 0
+fi
+
+ROOT_INFO="$(awk '
+	$5 == "/" {
+		ft = ""
+		for (i = 7; i <= NF; i++) {
+			if ($i == "-") {
+				ft = $(i + 1)
+				break
+			}
+		}
+		if (ft != "" && ft != "rootfs") {
+			majmin = $3
+			fstype = ft
+		}
+	}
+	END {
+		if (majmin != "") print majmin, fstype
+	}
+' "${MOUNTINFO_FILE}")"
+
+ROOT_MAJMIN="$(echo "${ROOT_INFO}" | awk '{print $1}')"
+ROOT_FSTYPE="$(echo "${ROOT_INFO}" | awk '{print $2}')"
+
+if [ "${ROOT_FSTYPE}" != "ext4" ] || [ -z "${ROOT_MAJMIN}" ]; then
+	exit 0
+fi
+
+PART_SYS="$(readlink -f "${SYS_DEV_BLOCK}/${ROOT_MAJMIN}" 2>/dev/null || true)"
+if [ -z "${PART_SYS}" ] || [ ! -d "${PART_SYS}" ]; then
+	exit 0
+fi
+
+PART_NAME="$(basename "${PART_SYS}")"
+PART_DEV="${DEV_PREFIX}/${PART_NAME}"
+PART_SECTORS="$(cat "${PART_SYS}/size" 2>/dev/null || true)"
+
+case "${PART_SECTORS}" in
+	''|*[!0-9]*|0)
+		log_msg "invalid partition sector count for ${PART_NAME}, skipping"
+		exit 0
+		;;
+esac
+
+if [ ! -b "${PART_DEV}" ]; then
+	if [ "${ALLOW_FILE_DISK}" != "1" ] || [ ! -f "${PART_DEV}" ]; then
+		log_msg "partition device ${PART_DEV} not accessible, skipping"
+		exit 0
+	fi
+fi
+
+if ! command -v dumpe2fs >/dev/null 2>&1 \
+	|| ! command -v losetup >/dev/null 2>&1 \
+	|| ! command -v e2fsck >/dev/null 2>&1 \
+	|| ! command -v resize2fs >/dev/null 2>&1; then
+	log_msg "missing resize utilities, skipping"
+	exit 0
+fi
+
+FS_BYTES="$(dumpe2fs -h "${PART_DEV}" 2>/dev/null | awk -F: '
+	/^Block count:/ { gsub(/^[ \t]+/, "", $2); bc = $2 }
+	/^Block size:/  { gsub(/^[ \t]+/, "", $2); bs = $2 }
+	END {
+		if (bc ~ /^[0-9]+$/ && bs ~ /^[0-9]+$/) print bc * bs
+	}
+')"
+PART_BYTES=$((PART_SECTORS * 512))
+
+case "${FS_BYTES}" in
+	''|*[!0-9]*)
+		log_msg "could not determine ext4 filesystem size on ${PART_DEV}, skipping"
+		exit 0
+		;;
+esac
+
+# Skip if ext4 already fills the partition within 16 MiB (16777216 bytes).
+if [ "${FS_BYTES}" -ge $((PART_BYTES - 16777216)) ]; then
+	touch "${MARKER_DIR}/rootfs-resize"
+	exit 0
+fi
+
+# Persist completion marker BEFORE remounting root read-only to prevent
+# superblock overwrite issues and reboot loops.
+touch "${MARKER_DIR}/rootfs-resize"
+sync
+
+if [ "${SKIP_REMOUNT_RO}" != "1" ]; then
+	mount -o remount,ro / 2>/dev/null || true
+fi
+
+LOOP_DEV="$(losetup -f 2>/dev/null || true)"
+if [ -z "${LOOP_DEV}" ] || ! losetup "${LOOP_DEV}" "${PART_DEV}"; then
+	log_msg "failed to attach loop device to ${PART_DEV}"
+	sync
+	if [ "${DRY_RUN_REBOOT}" = "1" ]; then
+		exit 1
+	fi
+	reboot -f
+	sleep 60
+	exit 1
+fi
+
+FSCK_RC=0
+e2fsck -f -y "${LOOP_DEV}" || FSCK_RC=$?
+if [ "${FSCK_RC}" -le 2 ]; then
+	resize2fs -f "${LOOP_DEV}" || log_msg "resize2fs returned non-zero on ${LOOP_DEV}"
+else
+	log_msg "e2fsck failed with code ${FSCK_RC} on ${LOOP_DEV}, skipping resize2fs"
+fi
+
+sync
+losetup -d "${LOOP_DEV}" 2>/dev/null || true
+sync
+
+if [ "${DRY_RUN_REBOOT}" = "1" ]; then
+	exit 0
+fi
+
+reboot -f
+sleep 60
+exit 1

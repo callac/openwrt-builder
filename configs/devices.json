@@ -1,0 +1,68 @@
+[
+  {
+    "id": "rpi-3",
+    "name": "Raspberry Pi 3B/3B+",
+    "target": "bcm27xx",
+    "subtarget": "bcm2710",
+    "arch": "aarch64_cortex-a53",
+    "profile": "rpi-3",
+    "extra_packages": [
+      "kmod-usb-net-rtl8152",
+      "kmod-usb-net-asix",
+      "kmod-usb-net-asix-ax88179"
+    ]
+  },
+  {
+    "id": "rpi-4",
+    "name": "Raspberry Pi 4B",
+    "target": "bcm27xx",
+    "subtarget": "bcm2711",
+    "arch": "aarch64_cortex-a72",
+    "profile": "rpi-4",
+    "extra_packages": [
+      "kmod-usb-net-rtl8152",
+      "kmod-usb-net-asix",
+      "kmod-usb-net-asix-ax88179"
+    ]
+  },
+  {
+    "id": "rpi-5",
+    "name": "Raspberry Pi 5",
+    "target": "bcm27xx",
+    "subtarget": "bcm2712",
+    "arch": "aarch64_cortex-a76",
+    "profile": "rpi-5",
+    "extra_packages": [
+      "kmod-usb-net-rtl8152",
+      "kmod-usb-net-asix",
+      "kmod-usb-net-asix-ax88179"
+    ]
+  },
+  {
+    "id": "x86_64",
+    "name": "x86_64 Generic (BIOS & UEFI)",
+    "target": "x86",
+    "subtarget": "64",
+    "arch": "x86_64",
+    "profile": "generic",
+    "extra_packages": []
+  },
+  {
+    "id": "nanopi-r2s",
+    "name": "FriendlyElec NanoPi R2S",
+    "target": "rockchip",
+    "subtarget": "armv8",
+    "arch": "aarch64_generic",
+    "profile": "friendlyarm_nanopi-r2s",
+    "extra_packages": []
+  },
+  {
+    "id": "nanopi-r4s",
+    "name": "FriendlyElec NanoPi R4S",
+    "target": "rockchip",
+    "subtarget": "armv8",
+    "arch": "aarch64_generic",
+    "profile": "friendlyarm_nanopi-r4s",
+    "extra_packages": []
+  }
+]

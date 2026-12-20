@@ -1,0 +1,42 @@
+#!/bin/sh
+
+# Wait until root partition/filesystem expansion reboot cycle completes.
+if [ -e /tmp/root-resize.rebooting ]; then
+	exit 1
+fi
+
+# Timezone: Asia/Shanghai (CST-8)
+if uci -q get system.@system[0] >/dev/null 2>&1; then
+	uci set system.@system[0].zonename='Asia/Shanghai'
+	uci set system.@system[0].timezone='CST-8'
+	uci commit system
+fi
+
+# LuCI: default Simplified Chinese and Argon theme
+if uci -q get luci.main >/dev/null 2>&1; then
+	uci set luci.main.lang='zh_cn'
+	if [ -d /www/luci-static/argon ]; then
+		uci set luci.main.mediaurlbase='/luci-static/argon'
+	fi
+	uci commit luci
+fi
+
+# Docker: keep upstream firewall4/dockerd defaults, only ensure /opt/docker data_root
+mkdir -p /opt/docker
+if uci -q get dockerd.globals >/dev/null 2>&1; then
+	uci set dockerd.globals.data_root='/opt/docker/'
+	uci commit dockerd
+fi
+
+# Explicitly disable both proxy apps on first boot to avoid dns/nftables conflicts
+if uci -q get homeproxy.config >/dev/null 2>&1; then
+	uci set homeproxy.config.enabled='0'
+	uci commit homeproxy
+fi
+
+if uci -q get passwall2.@global[0] >/dev/null 2>&1; then
+	uci set passwall2.@global[0].enabled='0'
+	uci commit passwall2
+fi
+
+exit 0

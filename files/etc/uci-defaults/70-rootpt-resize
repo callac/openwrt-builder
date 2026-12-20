@@ -1,0 +1,150 @@
+#!/bin/sh
+
+MOUNTINFO_FILE="${MOUNTINFO_FILE:-/proc/self/mountinfo}"
+SYS_DEV_BLOCK="${SYS_DEV_BLOCK:-/sys/dev/block}"
+MARKER_DIR="${MARKER_DIR:-/etc}"
+TMP_DIR="${TMP_DIR:-/tmp}"
+DEV_PREFIX="${DEV_PREFIX:-/dev}"
+DRY_RUN_REBOOT="${DRY_RUN_REBOOT:-0}"
+ALLOW_FILE_DISK="${ALLOW_FILE_DISK:-0}"
+
+log_msg() {
+	if command -v logger >/dev/null 2>&1; then
+		logger -t root-resize "$1"
+	fi
+	echo "[70-rootpt-resize] $1" >&2
+}
+
+if [ -e "${MARKER_DIR}/rootpt-resize" ]; then
+	exit 0
+fi
+
+if [ ! -r "${MOUNTINFO_FILE}" ]; then
+	exit 0
+fi
+
+ROOT_INFO="$(awk '
+	$5 == "/" {
+		ft = ""
+		for (i = 7; i <= NF; i++) {
+			if ($i == "-") {
+				ft = $(i + 1)
+				break
+			}
+		}
+		if (ft != "" && ft != "rootfs") {
+			majmin = $3
+			fstype = ft
+		}
+	}
+	END {
+		if (majmin != "") print majmin, fstype
+	}
+' "${MOUNTINFO_FILE}")"
+
+ROOT_MAJMIN="$(echo "${ROOT_INFO}" | awk '{print $1}')"
+ROOT_FSTYPE="$(echo "${ROOT_INFO}" | awk '{print $2}')"
+
+if [ "${ROOT_FSTYPE}" != "ext4" ] || [ -z "${ROOT_MAJMIN}" ]; then
+	exit 0
+fi
+
+PART_SYS="$(readlink -f "${SYS_DEV_BLOCK}/${ROOT_MAJMIN}" 2>/dev/null || true)"
+if [ -z "${PART_SYS}" ] || [ ! -d "${PART_SYS}" ]; then
+	exit 0
+fi
+
+PART_NAME="$(basename "${PART_SYS}")"
+DISK_SYS="$(dirname "${PART_SYS}")"
+DISK_NAME="$(basename "${DISK_SYS}")"
+PART_NUM="$(cat "${PART_SYS}/partition" 2>/dev/null || true)"
+DISK_DEV="${DEV_PREFIX}/${DISK_NAME}"
+
+case "${PART_NUM}" in
+	''|*[!0-9]*|0)
+		log_msg "root device ${PART_NAME} is not a numbered partition, skipping"
+		exit 0
+		;;
+esac
+
+if [ ! -b "${DISK_DEV}" ]; then
+	if [ "${ALLOW_FILE_DISK}" != "1" ] || [ ! -f "${DISK_DEV}" ]; then
+		log_msg "disk device ${DISK_DEV} not accessible, skipping"
+		exit 0
+	fi
+fi
+
+ROOT_START="$(cat "${PART_SYS}/start" 2>/dev/null || true)"
+ROOT_SIZE="$(cat "${PART_SYS}/size" 2>/dev/null || true)"
+DISK_SECTORS="$(cat "${DISK_SYS}/size" 2>/dev/null || true)"
+
+case "${ROOT_START}:${ROOT_SIZE}:${DISK_SECTORS}" in
+	*[![:digit:]:]*|:*|*:*:|*::*)
+		log_msg "invalid sysfs geometry for ${PART_NAME}, skipping"
+		exit 0
+		;;
+esac
+
+# Safety guard 1: refuse to expand if any sibling partition starts after root.
+for sib_start_file in "${DISK_SYS}/${DISK_NAME}"*/start; do
+	[ -f "${sib_start_file}" ] || continue
+	SIB_START="$(cat "${sib_start_file}" 2>/dev/null || true)"
+	case "${SIB_START}" in
+		''|*[!0-9]*) continue ;;
+	esac
+	if [ "${SIB_START}" -gt "${ROOT_START}" ]; then
+		log_msg "found partition after ${PART_NAME} (start=${SIB_START} > ${ROOT_START}), skipping expansion"
+		touch "${MARKER_DIR}/rootpt-resize"
+		exit 0
+	fi
+done
+
+# Safety guard 2: skip if trailing unallocated space is <= 4096 sectors (2 MiB).
+FREE_SECTORS=$((DISK_SECTORS - ROOT_START - ROOT_SIZE))
+if [ "${FREE_SECTORS}" -le 4096 ]; then
+	touch "${MARKER_DIR}/rootpt-resize"
+	exit 0
+fi
+
+# For GPT disks (x86 UEFI, NanoPi R2S/R4S), relocate backup GPT header first
+# without altering any partition start sector.
+PTTYPE=""
+if command -v blkid >/dev/null 2>&1; then
+	PTTYPE="$(blkid -s PTTYPE -o value "${DISK_DEV}" 2>/dev/null || true)"
+fi
+if [ "${PTTYPE}" = "gpt" ] && command -v sgdisk >/dev/null 2>&1; then
+	sgdisk -e "${DISK_DEV}" || log_msg "sgdisk -e returned non-zero on ${DISK_DEV}, continuing"
+fi
+
+EXPANDED=0
+if command -v sfdisk >/dev/null 2>&1; then
+	if printf ', +\n' | sfdisk --force --no-reread -N "${PART_NUM}" "${DISK_DEV}"; then
+		EXPANDED=1
+	else
+		log_msg "sfdisk expansion failed on ${DISK_DEV} part ${PART_NUM}, trying parted fallback"
+	fi
+fi
+
+if [ "${EXPANDED}" -eq 0 ] && command -v parted >/dev/null 2>&1; then
+	if parted -f -s "${DISK_DEV}" resizepart "${PART_NUM}" 100%; then
+		EXPANDED=1
+	fi
+fi
+
+if [ "${EXPANDED}" -eq 0 ]; then
+	log_msg "failed to expand partition ${PART_NUM} on ${DISK_DEV}; continuing boot without retry loop"
+	exit 0
+fi
+
+touch "${MARKER_DIR}/rootpt-resize"
+touch "${TMP_DIR}/root-resize.rebooting"
+sync
+
+if [ "${DRY_RUN_REBOOT}" = "1" ]; then
+	exit 0
+fi
+
+log_msg "partition ${PART_NUM} on ${DISK_DEV} expanded; rebooting for filesystem resize"
+reboot
+sleep 60
+exit 1

@@ -1,0 +1,207 @@
+name: Build ImmortalWrt Firmware
+
+on:
+  workflow_dispatch:
+    inputs:
+      immortalwrt_version:
+        description: "ImmortalWrt 25.12 version (e.g. 25.12.2) or 'auto'"
+        required: false
+        type: string
+        default: "auto"
+      rootfs_partsize:
+        description: "EXT4 rootfs partition size in MB"
+        required: false
+        type: string
+        default: "1024"
+      devices:
+        description: "all or comma-separated IDs: rpi-3,rpi-4,rpi-5,x86_64,nanopi-r2s,nanopi-r4s"
+        required: false
+        type: string
+        default: "all"
+      publish_release:
+        description: "Publish compiled images to GitHub Releases"
+        required: false
+        type: boolean
+        default: true
+  schedule:
+    - cron: "0 2 * * 0"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.resolve.outputs.version }}
+      release_tag: ${{ steps.resolve.outputs.release_tag }}
+      matrix: ${{ steps.matrix.outputs.matrix }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve ImmortalWrt version and release tag
+        id: resolve
+        env:
+          INPUT_VERSION: ${{ inputs.immortalwrt_version || 'auto' }}
+        run: |
+          if [ "${INPUT_VERSION}" = "auto" ]; then
+            VERSION="$(bash scripts/resolve-version.sh --series 25.12)"
+          else
+            VERSION="${INPUT_VERSION}"
+          fi
+          RELEASE_TAG="v${VERSION}-$(date -u +%Y%m%d)"
+          echo "version=${VERSION}" >> "${GITHUB_OUTPUT}"
+          echo "release_tag=${RELEASE_TAG}" >> "${GITHUB_OUTPUT}"
+          echo "Resolved ImmortalWrt version: ${VERSION} (tag: ${RELEASE_TAG})"
+
+      - name: Build device matrix
+        id: matrix
+        env:
+          INPUT_DEVICES: ${{ inputs.devices || 'all' }}
+        run: |
+          MATRIX_JSON="$(python3 - "${INPUT_DEVICES}" <<'PY'
+          import json, sys
+
+          requested = sys.argv[1].strip()
+          with open("configs/devices.json", "r", encoding="utf-8") as f:
+              all_devices = json.load(f)
+
+          if requested == "" or requested.lower() == "all":
+              selected = all_devices
+          else:
+              wanted = [x.strip() for x in requested.split(",") if x.strip()]
+              by_id = {d["id"]: d for d in all_devices}
+              missing = [w for w in wanted if w not in by_id]
+              if missing:
+                  print(f"Unknown device ID(s): {', '.join(missing)}", file=sys.stderr)
+                  sys.exit(1)
+              selected = [by_id[w] for w in wanted]
+
+          if not selected:
+              print("No devices selected", file=sys.stderr)
+              sys.exit(1)
+
+          print(json.dumps(selected, separators=(",", ":")))
+          PY
+          )"
+          echo "matrix=${MATRIX_JSON}" >> "${GITHUB_OUTPUT}"
+          echo "Selected matrix: ${MATRIX_JSON}"
+
+  build:
+    needs: prepare
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJson(needs.prepare.outputs.matrix) }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install ImageBuilder host dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential file gawk gettext libncurses-dev libssl-dev \
+            python3 rsync unzip wget xsltproc zlib1g-dev zstd curl
+
+      - name: Build firmware for ${{ matrix.id }}
+        env:
+          FW_VERSION: ${{ needs.prepare.outputs.version }}
+          ROOTFS_SIZE: ${{ inputs.rootfs_partsize || '1024' }}
+          DEVICE_ID: ${{ matrix.id }}
+        run: |
+          bash scripts/build.sh \
+            --device "${DEVICE_ID}" \
+            --version "${FW_VERSION}" \
+            --rootfs-size "${ROOTFS_SIZE}" \
+            --out-dir dist
+
+      - name: Upload firmware artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: firmware-${{ matrix.id }}
+          path: dist/${{ matrix.id }}/
+          retention-days: 14
+          if-no-files-found: error
+
+  release:
+    needs: [prepare, build]
+    if: needs.prepare.result == 'success' && needs.build.result == 'success' && (github.event_name != 'workflow_dispatch' || inputs.publish_release == true)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all firmware artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate unified sha256sums and release notes
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.release_tag }}
+          ROOTFS_SIZE: ${{ inputs.rootfs_partsize || '1024' }}
+        run: |
+          shopt -s nullglob
+          cd release-assets
+          imgs=(*.img.gz)
+          if [ "${#imgs[@]}" -eq 0 ]; then
+            echo "Error: no .img.gz images downloaded" >&2
+            exit 1
+          fi
+          sha256sum "${imgs[@]}" > sha256sums.txt
+          cd ..
+
+          cat > release-notes.md <<EOF
+          ## ImmortalWrt ${VERSION} 多设备定制固件 (${RELEASE_TAG})
+
+          基于官方 **ImmortalWrt ${VERSION} ImageBuilder** 构建，统一采用 **EXT4** 文件系统（初始根分区 \`${ROOTFS_SIZE} MB\`，兼容官方 \`kmod\` 源）。
+
+          ### 预置组件
+          - **Docker**：\`dockerd\` / \`docker\` / \`docker-compose\` / \`luci-app-dockerman\`（数据目录 \`/opt/docker/\`，原生 \`overlay2\`）
+          - **HomeProxy**：\`luci-app-homeproxy\`（使用官方源 \`sing-box 1.12.x\`）
+          - **PassWall 2**：\`luci-app-passwall2\`（签名 \`passwall2\` 源）+ \`xray-core\` / \`chinadns-ng\` / \`geoview\` / \`v2ray-geoip\` / \`v2ray-geosite\` 等官方源后端
+          - **OpenVPN**：\`openvpn-openssl\` + \`luci-app-openvpn\`
+          - **界面与本地化**：简体中文 LuCI、Argon 主题、\`Asia/Shanghai\`（\`CST-8\`）时区
+
+          ### 支持设备与镜像
+          | 设备 | Target / Subtarget | 架构 | 说明 |
+          | --- | --- | --- | --- |
+          | Raspberry Pi 3B/3B+ | \`bcm27xx/bcm2710\` | \`aarch64_cortex-a53\` | \`*-ext4-factory.img.gz\` / \`sysupgrade.img.gz\`（含 USB 网卡驱动） |
+          | Raspberry Pi 4B | \`bcm27xx/bcm2711\` | \`aarch64_cortex-a72\` | \`*-ext4-factory.img.gz\` / \`sysupgrade.img.gz\`（含 USB 网卡驱动） |
+          | Raspberry Pi 5 | \`bcm27xx/bcm2712\` | \`aarch64_cortex-a76\` | \`*-ext4-factory.img.gz\` / \`sysupgrade.img.gz\`（含 USB 网卡驱动） |
+          | x86_64 | \`x86/64\` | \`x86_64\` | BIOS \`*-ext4-combined.img.gz\` 与 UEFI \`*-ext4-combined-efi.img.gz\` |
+          | NanoPi R2S | \`rockchip/armv8\` | \`aarch64_generic\` | \`*-ext4-sysupgrade.img.gz\` |
+          | NanoPi R4S | \`rockchip/armv8\` | \`aarch64_generic\` | \`*-ext4-sysupgrade.img.gz\` |
+
+          ### 重要提示
+          1. **首次启动自动全盘扩容（会连续快速重启 2 次）**：第 1 次启动自动扩展根分区至 100%（GPT 磁盘先 \`sgdisk -e\` 修复备份头，不改起始扇区），重启后第 2 次启动以只读方式执行 \`e2fsck\` + \`resize2fs\`，完成后自动重启进入正常系统。
+          2. **HomeProxy 与 PassWall 2 共存**：两者均已预装并默认关闭（\`enabled='0'\`）。**请勿同时开启两者的透明代理**，以免 nftables 与 DNS 规则冲突。
+          EOF
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TARGET_SHA: ${{ github.sha }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.release_tag }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          shopt -s nullglob
+          ASSETS=(release-assets/*.img.gz release-assets/*.manifest release-assets/sha256sums.txt)
+          if gh release view "${RELEASE_TAG}" >/dev/null 2>&1; then
+            echo "Updating existing release ${RELEASE_TAG}"
+            gh release upload "${RELEASE_TAG}" "${ASSETS[@]}" --clobber
+            gh release edit "${RELEASE_TAG}" --notes-file release-notes.md
+          else
+            echo "Creating new release ${RELEASE_TAG}"
+            gh release create "${RELEASE_TAG}" "${ASSETS[@]}" \
+              --target "${TARGET_SHA}" \
+              --title "ImmortalWrt ${VERSION} (${RELEASE_TAG})" \
+              --notes-file release-notes.md
+          fi

@@ -1,0 +1,63 @@
+# DNS / Firewall4 (replace default dnsmasq with dnsmasq-full for proxy apps)
+-dnsmasq
+dnsmasq-full
+kmod-nft-tproxy
+kmod-nft-socket
+kmod-nft-nat
+
+# Docker (native overlay2 on EXT4)
+dockerd
+docker
+docker-compose
+luci-app-dockerman
+luci-i18n-dockerman-zh-cn
+
+# HomeProxy (official ImmortalWrt sing-box 1.12.x)
+luci-app-homeproxy
+luci-i18n-homeproxy-zh-cn
+sing-box
+
+# PassWall 2 (UI from signed openwrt-passwall-build passwall2 feed; backends from official ImmortalWrt 25.12 feeds)
+luci-app-passwall2
+luci-i18n-passwall2-zh-cn
+xray-core
+chinadns-ng
+geoview
+v2ray-geoip
+v2ray-geosite
+haproxy
+shadowsocks-rust-sslocal
+hysteria
+simple-obfs-client
+v2ray-plugin
+tcping
+
+# OpenVPN
+openvpn-openssl
+luci-app-openvpn
+luci-i18n-openvpn-zh-cn
+
+# LuCI UI, Chinese Locale & Argon Theme
+# Note: in ImmortalWrt 25.12, luci-theme-argon provides luci-app-argon-config
+luci
+luci-i18n-base-zh-cn
+luci-i18n-firewall-zh-cn
+luci-i18n-package-manager-zh-cn
+luci-theme-argon
+luci-i18n-argon-config-zh-cn
+
+# Auto-expand Rootfs Tools
+parted
+sfdisk
+sgdisk
+losetup
+resize2fs
+e2fsprogs
+blkid
+lsblk
+partx-utils
+
+# Base Utilities
+curl
+ca-bundle
+ca-certificates
